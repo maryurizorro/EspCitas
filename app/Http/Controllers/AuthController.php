@@ -15,20 +15,20 @@ class AuthController extends Controller
      */
     public function login(Request $request)
     {
-        $validate = Validator::make($request->all(), [
+        $validacion = Validator::make($request->all(), [
             "email" => "required|email",
             "password" => "required|string",
         ]);
 
-        if ($validate->fails()) {
+        if ($validacion->fails()) {
             return response()->json([
                 "success" => false,
-                "error" => $validate->errors()
+                "errors" => $validacion->errors()
             ], 422);
         }
 
         $credenciales = $request->only("email", "password");
-        
+
         if (!$token = JWTAuth::attempt($credenciales)) {
             return response()->json([
                 "success" => false,
@@ -36,19 +36,19 @@ class AuthController extends Controller
             ], 401);
         }
 
-        $user = JWTAuth::user();
+        $usuario = User::with('specialty')->find(JWTAuth::user()->id);
 
         return response()->json([
             "success" => true,
-            "message" => "Bienvenido " . $user->name,
+            "message" => "Bienvenido " . $usuario->name,
             "token" => $token,
-            "user" => [
-                "id" => $user->id,
-                "name" => $user->name,
-                "surname" => $user->surname,
-                "email" => $user->email,
-                "role" => $user->role,
-                "specialty" => $user->specialty ? $user->specialty->name : null
+            "usuario" => [
+                "id" => $usuario->id,
+                "nombre" => $usuario->name,
+                "apellido" => $usuario->surname,
+                "email" => $usuario->email,
+                "rol" => $usuario->role,
+                "especialidad" => $usuario->specialty ? $usuario->specialty->name : null
             ]
         ]);
     }
@@ -58,60 +58,87 @@ class AuthController extends Controller
      */
     public function register(Request $request)
     {
-        $validate = Validator::make($request->all(), [
+        $validacion = Validator::make($request->all(), [
             "name" => "required|string|max:255",
             "surname" => "required|string|max:255",
             "email" => "required|email|unique:users,email",
-            "password" => "required|string|min:6|confirmed",
+            "password" => "required|string|min:6|confirmed", // necesita password_confirmation
+            "password_confirmation" => "required|string|min:6", // aseguramos que se reciba
             "role" => "required|in:patient,doctor,admin",
             "specialty_id" => "nullable|exists:specialties,id"
         ]);
 
-        if ($validate->fails()) {
+        if ($validacion->fails()) {
+            $errors = $validacion->errors();
+            $customErrors = [];
+
+            foreach ($errors->messages() as $field => $messages) {
+                foreach ($messages as $message) {
+                    if ($field === 'email' && str_contains($message, 'has already been taken')) {
+                        $customErrors[$field][] = 'El correo electrónico ya está registrado.';
+                    } elseif ($field === 'password' && str_contains($message, 'at least')) {
+                        $customErrors[$field][] = 'La contraseña debe tener al menos 6 caracteres.';
+                    } elseif ($field === 'password' && str_contains($message, 'confirmed')) {
+                        $customErrors[$field][] = 'La confirmación de contraseña no coincide.';
+                    } elseif ($field === 'name' && str_contains($message, 'required')) {
+                        $customErrors[$field][] = 'El nombre es obligatorio.';
+                    } elseif ($field === 'surname' && str_contains($message, 'required')) {
+                        $customErrors[$field][] = 'El apellido es obligatorio.';
+                    } elseif ($field === 'email' && str_contains($message, 'valid email')) {
+                        $customErrors[$field][] = 'El correo electrónico no es válido.';
+                    } elseif ($field === 'role' && str_contains($message, 'required')) {
+                        $customErrors[$field][] = 'El rol es obligatorio.';
+                    } else {
+                        $customErrors[$field][] = $message;
+                    }
+                }
+            }
+
             return response()->json([
                 "success" => false,
-                "error" => $validate->errors()
+                "errors" => $customErrors
             ], 422);
         }
 
-        // Validar que solo los doctores tengan especialidad
+        // 🔎 Reglas de negocio extra
         if ($request->role === 'doctor' && !$request->specialty_id) {
             return response()->json([
                 "success" => false,
-                "error" => ["specialty_id" => ["La especialidad es requerida para los médicos"]]
+                "errors" => ["specialty_id" => ["La especialidad es obligatoria para los médicos"]]
             ], 422);
         }
 
-        // Validar que los pacientes no tengan especialidad
         if ($request->role === 'patient' && $request->specialty_id) {
             return response()->json([
                 "success" => false,
-                "error" => ["specialty_id" => ["Los pacientes no pueden tener especialidad"]]
+                "errors" => ["specialty_id" => ["Un paciente no puede tener especialidad"]]
             ], 422);
         }
 
-        $user = User::create([
+        $usuario = User::create([
             "name" => $request->name,
             "surname" => $request->surname,
             "email" => $request->email,
             "password" => Hash::make($request->password),
             "role" => $request->role,
-            "specialty_id" => $request->specialty_id
+            "specialty_id" => $request->role === 'doctor' ? $request->specialty_id : null
         ]);
 
-        $token = JWTAuth::fromUser($user);
+        $usuario = User::with('specialty')->find($usuario->id);
+
+        $token = JWTAuth::fromUser($usuario);
 
         return response()->json([
             "success" => true,
             "message" => "Usuario registrado correctamente",
             "token" => $token,
-            "user" => [
-                "id" => $user->id,
-                "name" => $user->name,
-                "surname" => $user->surname,
-                "email" => $user->email,
-                "role" => $user->role,
-                "specialty" => $user->specialty ? $user->specialty->name : null
+            "usuario" => [
+                "id" => $usuario->id,
+                "nombre" => $usuario->name,
+                "apellido" => $usuario->surname,
+                "email" => $usuario->email,
+                "rol" => $usuario->role,
+                "especialidad" => $usuario->specialty ? $usuario->specialty->name : null
             ]
         ], 201);
     }
@@ -134,17 +161,17 @@ class AuthController extends Controller
      */
     public function me()
     {
-        $user = JWTAuth::user();
+        $usuario = User::with('specialty')->find(JWTAuth::user()->id);
 
         return response()->json([
             "success" => true,
-            "user" => [
-                "id" => $user->id,
-                "name" => $user->name,
-                "surname" => $user->surname,
-                "email" => $user->email,
-                "role" => $user->role,
-                "specialty" => $user->specialty ? $user->specialty->name : null
+            "usuario" => [
+                "id" => $usuario->id,
+                "nombre" => $usuario->name,
+                "apellido" => $usuario->surname,
+                "email" => $usuario->email,
+                "rol" => $usuario->role,
+                "especialidad" => $usuario->specialty ? $usuario->specialty->name : null
             ]
         ]);
     }

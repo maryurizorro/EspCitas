@@ -23,6 +23,7 @@ class User extends Authenticatable implements JWTSubject
         'surname',
         'email',
         'password',
+        "password_confirmation",
         'role',
         'specialty_id',
     ];
@@ -57,7 +58,6 @@ class User extends Authenticatable implements JWTSubject
     {
         return [
             'email_verified_at' => 'datetime',
-            'password' => 'hashed',
         ];
     }
 
@@ -75,4 +75,10 @@ class User extends Authenticatable implements JWTSubject
     {
         return $this->hasMany(Appointment::class, 'patient_id');
     }
+
+    public function schedules()
+    {
+        return $this->hasMany(Schedule::class, 'doctor_id');
+    }
 }
+

@@ -25,18 +25,18 @@ class SpecialtyController extends Controller
      */
     public function store(Request $request)
     {
-        $validation = Validator::make($request->all(), [
+        $validacion = Validator::make($request->all(), [
             "name" => "required|string|max:255"
         ]);
 
-        if ($validation->fails()) {
+        if ($validacion->fails()) {
             return response()->json([
                 "success" => false,
-                "errors" => $validation->errors()
+                "errors" => $validacion->errors()
             ], 422);
         }
 
-        $especialidad = Specialty::create($validation->validated());
+        $especialidad = Specialty::create($validacion->validated());
 
         return response()->json([
             "success" => true,

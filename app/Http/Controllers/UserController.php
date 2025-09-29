@@ -16,29 +16,29 @@ class UserController extends Controller
      */
     public function index(Request $request)
     {
-        $query = User::with('specialty');
+        $consulta = User::with('specialty');
 
         // Filtrar por rol si se especifica
         if ($request->has('role')) {
-            $query->where('role', $request->role);
+            $consulta->where('role', $request->role);
         }
 
         // Filtrar por especialidad si se especifica
         if ($request->has('specialty_id')) {
-            $query->where('specialty_id', $request->specialty_id);
+            $consulta->where('specialty_id', $request->specialty_id);
         }
 
         // Buscar por nombre o email
         if ($request->has('search')) {
-            $search = $request->search;
-            $query->where(function($q) use ($search) {
-                $q->where('name', 'like', "%{$search}%")
-                  ->orWhere('surname', 'like', "%{$search}%")
-                  ->orWhere('email', 'like', "%{$search}%");
+            $busqueda = $request->search;
+            $consulta->where(function($q) use ($busqueda) {
+                $q->where('name', 'like', "%{$busqueda}%")
+                  ->orWhere('surname', 'like', "%{$busqueda}%")
+                  ->orWhere('email', 'like', "%{$busqueda}%");
             });
         }
 
-        $usuarios = $query->orderBy('name')->get();
+        $usuarios = $consulta->orderBy('name')->get();
 
         return response()->json([
             "success" => true,
@@ -92,10 +92,12 @@ class UserController extends Controller
             "specialty_id" => $request->specialty_id
         ]);
 
+        $usuario = User::with('specialty')->find($usuario->id);
+
         return response()->json([
             "success" => true,
             "message" => "Usuario creado correctamente",
-            "data" => $usuario->load('specialty')
+            "data" => $usuario
         ], 201);
     }
 
@@ -193,10 +195,12 @@ class UserController extends Controller
 
         $usuario->update($data);
 
+        $usuario = User::with('specialty')->find($usuario->id);
+
         return response()->json([
             "success" => true,
             "message" => "Usuario actualizado correctamente",
-            "data" => $usuario->load('specialty')
+            "data" => $usuario
         ], 200);
     }
 
@@ -281,11 +285,11 @@ class UserController extends Controller
      */
     public function profile()
     {
-        $user = JWTAuth::user();
-        
+        $user = User::with('specialty')->find(JWTAuth::user()->id);
+
         return response()->json([
             "success" => true,
-            "data" => $user->load('specialty')
+            "data" => $user
         ], 200);
     }
 
@@ -301,7 +305,7 @@ class UserController extends Controller
             "surname" => "sometimes|required|string|max:255",
             "email" => "sometimes|required|email|unique:users,email," . $user->id,
             "password" => "sometimes|required|string|min:6|confirmed",
-            "current_password" => "required_with:password|string"
+            "current_password" => ($user->role === 'admin' ? "nullable" : "required_with:password") . "|string"
         ]);
 
         if ($validacion->fails()) {
@@ -311,8 +315,8 @@ class UserController extends Controller
             ], 422);
         }
 
-        // Verificar contraseña actual si se quiere cambiar
-        if ($request->has('password')) {
+        // Verificar contraseña actual si se quiere cambiar (excepto para admins)
+        if ($request->has('password') && $user->role !== 'admin') {
             if (!Hash::check($request->current_password, $user->password)) {
                 return response()->json([
                     "success" => false,
@@ -333,10 +337,12 @@ class UserController extends Controller
 
         $user->update($data);
 
+        $user = User::with('specialty')->find($user->id);
+
         return response()->json([
             "success" => true,
             "message" => "Perfil actualizado correctamente",
-            "data" => $user->load('specialty')
+            "data" => $user
         ], 200);
     }
 

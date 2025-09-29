@@ -30,54 +30,73 @@ class AppointmentController extends Controller
      */
     public function store(Request $request)
     {
-        $validation = Validator::make($request->all(), [
+        $validacion = Validator::make($request->all(), [
             "doctor_id" => "required|exists:users,id",
             "specialty_id" => "required|exists:specialties,id",
-            "appointment_date" => "required|date|after:now",
+            "date" => "required|date|after:now",
+            "time" => "required|date_format:H:i",
             "reason" => "nullable|string|max:500",
             "appointment_type" => "nullable|in:consultation,follow_up,emergency"
         ]);
 
-        if ($validation->fails()) {
+        if ($validacion->fails()) {
             return response()->json([
                 "success" => false,
-                "errors" => $validation->errors()
+                "errors" => $validacion->errors()
             ], 422);
         }
 
         // Verificar que el doctor pertenece a la especialidad
-        $doctor = User::where('id', $request->doctor_id)
+        $medico = User::where('id', $request->doctor_id)
             ->where('role', 'doctor')
             ->where('specialty_id', $request->specialty_id)
             ->first();
 
-        if (!$doctor) {
+        if (!$medico) {
             return response()->json([
                 "success" => false,
                 "message" => "El médico no pertenece a la especialidad seleccionada"
             ], 422);
         }
 
-        // Verificar disponibilidad del médico en esa fecha
-        $existingAppointment = Appointment::where('doctor_id', $request->doctor_id)
-            ->where('appointment_date', $request->appointment_date)
+        $appointmentDateTime = $request->date . ' ' . $request->time . ':00';
+
+        // Verificar que la fecha y hora estén dentro del horario del médico
+        $dayOfWeek = strtolower(date('l', strtotime($request->date)));
+        $schedule = \App\Models\Schedule::where('doctor_id', $request->doctor_id)
+            ->where('day_of_week', $dayOfWeek)
+            ->where('is_available', true)
+            ->where('start_time', '<=', $request->time)
+            ->where('end_time', '>', $request->time)
+            ->first();
+
+        if (!$schedule) {
+            return response()->json([
+                "success" => false,
+                "message" => "El médico no está disponible en esa fecha y hora"
+            ], 422);
+        }
+
+        // Verificar disponibilidad del médico en esa fecha y hora
+        $citaExistente = Appointment::where('doctor_id', $request->doctor_id)
+            ->where('appointment_date', $appointmentDateTime)
             ->whereIn('status', ['pending', 'confirmed'])
             ->first();
 
-        if ($existingAppointment) {
+        if ($citaExistente) {
             return response()->json([
                 "success" => false,
                 "message" => "El médico ya tiene una cita programada en esa fecha y hora"
             ], 422);
         }
 
-        $user = JWTAuth::user();
+        $usuario = JWTAuth::user();
         
         $cita = Appointment::create([
-            'patient_id' => $user->id,
+            'patient_id' => $usuario->id,
             'doctor_id' => $request->doctor_id,
             'specialty_id' => $request->specialty_id,
-            'appointment_date' => $request->appointment_date,
+            'appointment_date' => $appointmentDateTime,
             'reason' => $request->reason,
             'appointment_type' => $request->appointment_type ?? 'consultation',
             'status' => 'pending'
@@ -105,10 +124,10 @@ class AppointmentController extends Controller
         }
 
         // Verificar permisos
-        $user = JWTAuth::user();
-        if ($user->role !== 'admin' && 
-            $cita->patient_id !== $user->id && 
-            $cita->doctor_id !== $user->id) {
+        $usuario = JWTAuth::user();
+        if ($usuario->role !== 'admin' && 
+            $cita->patient_id !== $usuario->id && 
+            $cita->doctor_id !== $usuario->id) {
             return response()->json([
                 "success" => false,
                 "message" => "No tienes permisos para ver esta cita"
@@ -464,9 +483,27 @@ class AppointmentController extends Controller
             ], 422);
         }
 
+        $newAppointmentDateTime = $request->appointment_date . ' ' . ($request->time ?? '00:00') . ':00';
+
+        // Verificar que la nueva fecha y hora estén dentro del horario del médico
+        $dayOfWeek = strtolower(date('l', strtotime($request->appointment_date)));
+        $schedule = \App\Models\Schedule::where('doctor_id', $cita->doctor_id)
+            ->where('day_of_week', $dayOfWeek)
+            ->where('is_available', true)
+            ->where('start_time', '<=', ($request->time ?? '00:00'))
+            ->where('end_time', '>', ($request->time ?? '00:00'))
+            ->first();
+
+        if (!$schedule) {
+            return response()->json([
+                "success" => false,
+                "message" => "El médico no está disponible en esa fecha y hora"
+            ], 422);
+        }
+
         // Verificar disponibilidad del médico en la nueva fecha
         $existingAppointment = Appointment::where('doctor_id', $cita->doctor_id)
-            ->where('appointment_date', $request->appointment_date)
+            ->where('appointment_date', $newAppointmentDateTime)
             ->where('id', '!=', $cita->id)
             ->whereIn('status', ['pending', 'confirmed'])
             ->first();
@@ -479,7 +516,7 @@ class AppointmentController extends Controller
         }
 
         $cita->update([
-            'appointment_date' => $request->appointment_date,
+            'appointment_date' => $newAppointmentDateTime,
             'status' => 'pending' // Volver a pendiente para nueva confirmación
         ]);
 
@@ -559,13 +596,24 @@ class AppointmentController extends Controller
             ->with('specialty')
             ->get();
 
+        $dayOfWeek = strtolower(date('l', strtotime($request->appointment_date)));
+
         // Filtrar médicos disponibles en la fecha especificada
-        $availableDoctors = $doctors->filter(function($doctor) use ($request) {
+        $availableDoctors = $doctors->filter(function($doctor) use ($request, $dayOfWeek) {
+            // Verificar horario
+            $schedule = \App\Models\Schedule::where('doctor_id', $doctor->id)
+                ->where('day_of_week', $dayOfWeek)
+                ->where('is_available', true)
+                ->first();
+
+            if (!$schedule) return false;
+
+            // Verificar que no tenga cita en esa fecha
             $hasAppointment = Appointment::where('doctor_id', $doctor->id)
                 ->where('appointment_date', $request->appointment_date)
                 ->whereIn('status', ['pending', 'confirmed'])
                 ->exists();
-            
+
             return !$hasAppointment;
         });
 

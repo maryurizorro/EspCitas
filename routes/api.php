@@ -4,6 +4,7 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\SpecialtyController;
 use App\Http\Controllers\AppointmentController;
 use App\Http\Controllers\UserController;
+use App\Http\Controllers\ScheduleController;
 use App\Http\Controllers\StatisticsController;
 use App\Models\Specialty;
 use Illuminate\Http\Request;
@@ -64,6 +65,12 @@ Route::middleware("auth:api")->group(function(){
     Route::put("aceptarCita/{id}", [AppointmentController::class, "acceptAppointment"]);
     Route::put("rechazarCita/{id}", [AppointmentController::class, "rejectAppointment"]);
     Route::put("completarCita/{id}", [AppointmentController::class, "completeAppointment"]);
+
+    // ========================================================================
+    // HORARIOS DE MÉDICOS
+    // ========================================================================
+    Route::get("miHorario", [ScheduleController::class, "getMySchedule"]);
+    Route::put("actualizarHorario", [ScheduleController::class, "updateMySchedule"]);
 
     // ========================================================================
     // RUTAS SOLO PARA ADMINISTRADORES

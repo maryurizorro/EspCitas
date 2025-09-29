@@ -16,43 +16,43 @@ class StatisticsController extends Controller
     public function general()
     {
         try {
-            $stats = [
+            $estadisticas = [
                 // Estadísticas de usuarios
-                'users' => [
+                'usuarios' => [
                     'total' => User::count(),
-                    'doctors' => User::where('role', 'doctor')->count(),
-                    'patients' => User::where('role', 'patient')->count(),
-                    'admins' => User::where('role', 'admin')->count(),
+                    'medicos' => User::where('role', 'doctor')->count(),
+                    'pacientes' => User::where('role', 'patient')->count(),
+                    'administradores' => User::where('role', 'admin')->count(),
                 ],
                 
                 // Estadísticas de citas
-                'appointments' => [
+                'citas' => [
                     'total' => Appointment::count(),
-                    'pending' => Appointment::where('status', 'pending')->count(),
-                    'confirmed' => Appointment::where('status', 'confirmed')->count(),
-                    'completed' => Appointment::where('status', 'completed')->count(),
-                    'cancelled' => Appointment::where('status', 'cancelled')->count(),
-                    'today' => Appointment::whereDate('appointment_date', today())->count(),
-                    'this_week' => Appointment::whereBetween('appointment_date', [
+                    'pendientes' => Appointment::where('status', 'pending')->count(),
+                    'confirmadas' => Appointment::where('status', 'confirmed')->count(),
+                    'completadas' => Appointment::where('status', 'completed')->count(),
+                    'canceladas' => Appointment::where('status', 'cancelled')->count(),
+                    'hoy' => Appointment::whereDate('appointment_date', today())->count(),
+                    'esta_semana' => Appointment::whereBetween('appointment_date', [
                         now()->startOfWeek(),
                         now()->endOfWeek()
                     ])->count(),
-                    'this_month' => Appointment::whereMonth('appointment_date', now()->month)
+                    'este_mes' => Appointment::whereMonth('appointment_date', now()->month)
                         ->whereYear('appointment_date', now()->year)
                         ->count(),
                 ],
                 
                 // Estadísticas de especialidades
-                'specialties' => [
+                'especialidades' => [
                     'total' => Specialty::count(),
-                    'most_popular' => $this->getMostPopularSpecialty(),
+                    'mas_popular' => $this->obtenerEspecialidadMasPopular(),
                 ],
                 
                 // Estadísticas financieras
-                'financial' => [
-                    'total_revenue' => Appointment::where('status', 'completed')
+                'financiero' => [
+                    'ingresos_totales' => Appointment::where('status', 'completed')
                         ->sum('cost') ?? 0,
-                    'monthly_revenue' => Appointment::where('status', 'completed')
+                    'ingresos_mensuales' => Appointment::where('status', 'completed')
                         ->whereMonth('appointment_date', now()->month)
                         ->whereYear('appointment_date', now()->year)
                         ->sum('cost') ?? 0,
@@ -61,7 +61,7 @@ class StatisticsController extends Controller
 
             return response()->json([
                 'success' => true,
-                'data' => $stats
+                'data' => $estadisticas
             ], 200);
 
         } catch (\Exception $e) {
@@ -211,16 +211,16 @@ class StatisticsController extends Controller
     /**
      * Obtener la especialidad más popular
      */
-    private function getMostPopularSpecialty()
+    private function obtenerEspecialidadMasPopular()
     {
-        $mostPopular = Specialty::withCount('appointments')
+        $especialidadMasPopular = Specialty::withCount('appointments')
             ->orderBy('appointments_count', 'desc')
             ->first();
 
-        return $mostPopular ? [
-            'id' => $mostPopular->id,
-            'name' => $mostPopular->name,
-            'appointments_count' => $mostPopular->appointments_count
+        return $especialidadMasPopular ? [
+            'id' => $especialidadMasPopular->id,
+            'name' => $especialidadMasPopular->name,
+            'appointments_count' => $especialidadMasPopular->appointments_count
         ] : null;
     }
 

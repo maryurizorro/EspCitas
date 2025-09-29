@@ -16,9 +16,12 @@ class rolMiddleware
      */
     public function handle(Request $request, Closure $next, ...$roles): Response
     {
-        $user=JWTAuth::parseToken()->authenticate();
-        if(!in_array($user->role, $roles, true)){
-            return response()->json(["error" => "error no tienes los permisos necesarios."], 401);
+        $usuario = JWTAuth::parseToken()->authenticate();
+        if(!in_array($usuario->role, $roles, true)){
+            return response()->json([
+                "success" => false,
+                "error" => "No tienes los permisos necesarios para acceder a esta función."
+            ], 401);
         }
         return $next($request);
     }
