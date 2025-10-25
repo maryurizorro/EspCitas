@@ -36,7 +36,9 @@ class AuthController extends Controller
             ], 401);
         }
 
-        $usuario = User::with('specialty')->find(JWTAuth::user()->id);
+        // Obtener usuario autenticado correctamente
+        $usuario = JWTAuth::user();
+        $usuario = User::with('specialty')->find($usuario->id);
 
         return response()->json([
             "success" => true,
@@ -44,11 +46,11 @@ class AuthController extends Controller
             "token" => $token,
             "usuario" => [
                 "id" => $usuario->id,
-                "nombre" => $usuario->name,
-                "apellido" => $usuario->surname,
+                "name" => $usuario->name,
+                "surname" => $usuario->surname,
                 "email" => $usuario->email,
-                "rol" => $usuario->role,
-                "especialidad" => $usuario->specialty ? $usuario->specialty->name : null
+                "role" => $usuario->role,
+                "specialty" => $usuario->specialty ? $usuario->specialty->name : null
             ]
         ]);
     }
@@ -134,11 +136,11 @@ class AuthController extends Controller
             "token" => $token,
             "usuario" => [
                 "id" => $usuario->id,
-                "nombre" => $usuario->name,
-                "apellido" => $usuario->surname,
+                "name" => $usuario->name,
+                "surname" => $usuario->surname,
                 "email" => $usuario->email,
-                "rol" => $usuario->role,
-                "especialidad" => $usuario->specialty ? $usuario->specialty->name : null
+                "role" => $usuario->role,
+                "specialty" => $usuario->specialty ? $usuario->specialty->name : null
             ]
         ], 201);
     }
@@ -148,12 +150,20 @@ class AuthController extends Controller
      */
     public function logout()
     {
-        JWTAuth::invalidate(JWTAuth::getToken());
+        try {
+            JWTAuth::invalidate(JWTAuth::getToken());
 
-        return response()->json([
-            "success" => true,
-            "message" => "Sesión cerrada correctamente"
-        ]);
+            return response()->json([
+                "success" => true,
+                "message" => "Sesión cerrada correctamente"
+            ]);
+        } catch (\Exception $e) {
+            // Aun si hay error invalidando el token, consideramos logout exitoso
+            return response()->json([
+                "success" => true,
+                "message" => "Sesión cerrada correctamente"
+            ]);
+        }
     }
 
     /**
@@ -161,19 +171,34 @@ class AuthController extends Controller
      */
     public function me()
     {
-        $usuario = User::with('specialty')->find(JWTAuth::user()->id);
+        try {
+            $usuario = JWTAuth::user();
+            if (!$usuario) {
+                return response()->json([
+                    "success" => false,
+                    "message" => "Usuario no autenticado"
+                ], 401);
+            }
 
-        return response()->json([
-            "success" => true,
-            "usuario" => [
-                "id" => $usuario->id,
-                "nombre" => $usuario->name,
-                "apellido" => $usuario->surname,
-                "email" => $usuario->email,
-                "rol" => $usuario->role,
-                "especialidad" => $usuario->specialty ? $usuario->specialty->name : null
-            ]
-        ]);
+            $usuario = User::with('specialty')->find($usuario->id);
+
+            return response()->json([
+                "success" => true,
+                "usuario" => [
+                    "id" => $usuario->id,
+                    "name" => $usuario->name,
+                    "surname" => $usuario->surname,
+                    "email" => $usuario->email,
+                    "role" => $usuario->role,
+                    "specialty" => $usuario->specialty ? $usuario->specialty->name : null
+                ]
+            ]);
+        } catch (\Exception $e) {
+            return response()->json([
+                "success" => false,
+                "message" => "Error al obtener información del usuario"
+            ], 401);
+        }
     }
 
     /**

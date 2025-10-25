@@ -62,6 +62,45 @@ class ScheduleController extends Controller
             ], 422);
         }
 
+        // Verificar citas existentes que puedan verse afectadas por el cambio de horario
+        $conflictingAppointments = [];
+        $futureAppointments = \App\Models\Appointment::where('doctor_id', $user->id)
+            ->where('appointment_date', '>', now())
+            ->whereIn('status', ['pending', 'confirmed'])
+            ->with(['patient'])
+            ->get();
+
+        foreach ($futureAppointments as $appointment) {
+            $appointmentDate = \Carbon\Carbon::parse($appointment->appointment_date);
+            $dayOfWeek = strtolower($appointmentDate->format('l'));
+            $appointmentTime = $appointmentDate->format('H:i');
+
+            // Buscar si este día/hora está en el nuevo horario
+            $matchingSchedule = collect($request->schedules)->first(function ($schedule) use ($dayOfWeek, $appointmentTime) {
+                return $schedule['day_of_week'] === $dayOfWeek &&
+                       $schedule['is_available'] &&
+                       $schedule['start_time'] <= $appointmentTime &&
+                       $schedule['end_time'] > $appointmentTime;
+            });
+
+            // Si no hay horario coincidente o el horario no está disponible, marcar como conflicto
+            if (!$matchingSchedule) {
+                $conflictingAppointments[] = $appointment;
+            }
+        }
+
+        // Si hay citas conflictivas, cancelarlas automáticamente
+        $cancelledCount = 0;
+        if (!empty($conflictingAppointments)) {
+            foreach ($conflictingAppointments as $appointment) {
+                $appointment->update([
+                    'status' => 'cancelled',
+                    'observations' => 'Cita cancelada automáticamente debido a cambio de horario del médico'
+                ]);
+                $cancelledCount++;
+            }
+        }
+
         // Eliminar horarios existentes
         Schedule::where('doctor_id', $user->id)->delete();
 
@@ -77,10 +116,16 @@ class ScheduleController extends Controller
             ]);
         }
 
+        $message = "Horario actualizado correctamente";
+        if ($cancelledCount > 0) {
+            $message .= ". Se cancelaron {$cancelledCount} cita(s) que ya no coinciden con tu nuevo horario.";
+        }
+
         return response()->json([
             "success" => true,
-            "message" => "Horario actualizado correctamente",
-            "data" => $schedules
+            "message" => $message,
+            "data" => $schedules,
+            "cancelled_appointments" => $cancelledCount
         ], 200);
     }
 

@@ -1,11 +1,12 @@
 <?php
 
-use App\Http\Middleware\rolMiddleware;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
-use PhpParser\Node\Stmt\TraitUseAdaptation\Alias;
+use Illuminate\Http\Middleware\HandleCors;
+use App\Http\Middleware\RolMiddleware;
 use Tymon\JWTAuth\Http\Middleware\Authenticate as MiddlewareAuthenticate;
+
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -15,12 +16,15 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        //
         $middleware->alias([
             "jwt.auth" => MiddlewareAuthenticate::class,
-            "role" => rolMiddleware::class
+            "role" => RolMiddleware::class
         ]);
+        $middleware->append(HandleCors::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        //
+        
     })->create();
+
+
+

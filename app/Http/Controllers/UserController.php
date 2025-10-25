@@ -40,9 +40,43 @@ class UserController extends Controller
 
         $usuarios = $consulta->orderBy('name')->get();
 
+        // Agregar información adicional según el rol
+        $usuariosConInfo = $usuarios->map(function($usuario) {
+            $info = $usuario->toArray();
+
+            if ($usuario->role === 'doctor') {
+                // Agregar información de horario para doctores
+                $schedules = \App\Models\Schedule::where('doctor_id', $usuario->id)
+                    ->where('is_available', true)
+                    ->orderBy('day_of_week')
+                    ->get();
+
+                $info['schedule_info'] = $schedules->map(function($schedule) {
+                    return [
+                        'day' => $schedule->day_of_week,
+                        'start_time' => $schedule->start_time,
+                        'end_time' => $schedule->end_time
+                    ];
+                });
+
+                $info['availability_text'] = $schedules->count() > 0 ?
+                    'Disponible ' . $schedules->count() . ' días' : 'Sin horario configurado';
+            } elseif ($usuario->role === 'patient') {
+                // Agregar información de citas para pacientes
+                $appointmentCount = $usuario->patientAppointments()->count();
+                $info['appointments_count'] = $appointmentCount;
+                $info['appointments_text'] = $appointmentCount . ' cita(s) registrada(s)';
+            } elseif ($usuario->role === 'admin') {
+                // Agregar fecha de creación formateada
+                $info['created_at_formatted'] = $usuario->created_at->format('d/m/Y');
+            }
+
+            return $info;
+        });
+
         return response()->json([
             "success" => true,
-            "data" => $usuarios
+            "data" => $usuariosConInfo
         ], 200);
     }
 

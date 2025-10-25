@@ -1,0 +1,12 @@
+{
+  "expo": {
+    "extra": {
+      "eas": {
+        "projectId": "7ef19ae3-7cee-4458-86f0-7a7c36f7055b"
+      }
+    },
+    "android": {
+      "package": "com.maryuri_2005.epslaravel"
+    }
+  }
+}

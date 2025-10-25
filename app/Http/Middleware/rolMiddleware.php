@@ -16,13 +16,38 @@ class rolMiddleware
      */
     public function handle(Request $request, Closure $next, ...$roles): Response
     {
-        $usuario = JWTAuth::parseToken()->authenticate();
-        if(!in_array($usuario->role, $roles, true)){
+        try {
+            $usuario = JWTAuth::parseToken()->authenticate();
+            if (!$usuario) {
+                return response()->json([
+                    "success" => false,
+                    "error" => "Token inválido o expirado."
+                ], 401);
+            }
+
+            if (!in_array($usuario->role, $roles, true)) {
+                return response()->json([
+                    "success" => false,
+                    "error" => "No tienes los permisos necesarios para acceder a esta función."
+                ], 403); // Cambiar a 403 Forbidden en lugar de 401
+            }
+
+            return $next($request);
+        } catch (\Tymon\JWTAuth\Exceptions\TokenExpiredException $e) {
             return response()->json([
                 "success" => false,
-                "error" => "No tienes los permisos necesarios para acceder a esta función."
+                "error" => "Token expirado."
+            ], 401);
+        } catch (\Tymon\JWTAuth\Exceptions\TokenInvalidException $e) {
+            return response()->json([
+                "success" => false,
+                "error" => "Token inválido."
+            ], 401);
+        } catch (\Exception $e) {
+            return response()->json([
+                "success" => false,
+                "error" => "Error de autenticación."
             ], 401);
         }
-        return $next($request);
     }
 }

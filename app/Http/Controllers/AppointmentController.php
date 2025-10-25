@@ -7,9 +7,17 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Tymon\JWTAuth\Facades\JWTAuth;
+use App\Services\CitaNotificationService;
 
 class AppointmentController extends Controller
 {
+    protected $notificationService;
+
+    public function __construct(CitaNotificationService $notificationService)
+    {
+        $this->notificationService = $notificationService;
+    }
+
     /**
      * Mostrar todas las citas (solo para administradores)
      */
@@ -36,6 +44,7 @@ class AppointmentController extends Controller
             "date" => "required|date|after:now",
             "time" => "required|date_format:H:i",
             "reason" => "nullable|string|max:500",
+            "notes" => "nullable|string|max:500", // Agregar validación para notes
             "appointment_type" => "nullable|in:consultation,follow_up,emergency"
         ]);
 
@@ -61,19 +70,27 @@ class AppointmentController extends Controller
 
         $appointmentDateTime = $request->date . ' ' . $request->time . ':00';
 
-        // Verificar que la fecha y hora estén dentro del horario del médico
+        // Verificar disponibilidad del doctor (sin mensajes al usuario)
         $dayOfWeek = strtolower(date('l', strtotime($request->date)));
         $schedule = \App\Models\Schedule::where('doctor_id', $request->doctor_id)
             ->where('day_of_week', $dayOfWeek)
             ->where('is_available', true)
-            ->where('start_time', '<=', $request->time)
-            ->where('end_time', '>', $request->time)
             ->first();
 
         if (!$schedule) {
+            // El doctor no tiene horario para este día - mostrar mensaje claro
             return response()->json([
                 "success" => false,
-                "message" => "El médico no está disponible en esa fecha y hora"
+                "message" => "El doctor no tiene horario disponible para el día seleccionado. Por favor elige otra fecha."
+            ], 422);
+        }
+
+        // Verificar que la hora esté dentro del horario del médico
+        if ($request->time < $schedule->start_time || $request->time >= $schedule->end_time) {
+            // El doctor no atiende en este horario - mostrar mensaje claro
+            return response()->json([
+                "success" => false,
+                "message" => "El doctor no atiende en el horario seleccionado. Por favor elige una hora dentro de su horario laboral."
             ], 422);
         }
 
@@ -86,26 +103,39 @@ class AppointmentController extends Controller
         if ($citaExistente) {
             return response()->json([
                 "success" => false,
-                "message" => "El médico ya tiene una cita programada en esa fecha y hora"
+                "message" => "El doctor ya tiene una cita programada en esa fecha y hora"
             ], 422);
         }
 
         $usuario = JWTAuth::user();
-        
+
+        // Crear la cita solo después de todas las validaciones
         $cita = Appointment::create([
             'patient_id' => $usuario->id,
             'doctor_id' => $request->doctor_id,
             'specialty_id' => $request->specialty_id,
             'appointment_date' => $appointmentDateTime,
-            'reason' => $request->reason,
+            'reason' => $request->reason ?? $request->notes, // Usar notes si reason no está presente
             'appointment_type' => $request->appointment_type ?? 'consultation',
             'status' => 'pending'
         ]);
 
+        // Enviar notificación de cita programada solo si la cita se creó exitosamente
+        $this->notificationService->enviarNotificacionCitaProgramada($cita);
+
         return response()->json([
             "success" => true,
-            "message" => "Cita solicitada correctamente",
-            "data" => $cita->load(['patient', 'doctor', 'specialty'])
+            "message" => "Cita reservada correctamente. Recibirás una notificación por email cuando sea confirmada o cancelada.",
+            "data" => $cita->load(['patient', 'doctor', 'specialty']),
+            "appointment_details" => [
+                "especialidad" => $cita->specialty->name ?? 'No especificada',
+                "medico" => ($cita->doctor->name ?? '') . ' ' . ($cita->doctor->surname ?? ''),
+                "fecha" => $cita->appointment_date ? \Carbon\Carbon::parse($cita->appointment_date)->format('d/m/Y') : 'No especificada',
+                "hora" => $cita->appointment_date ? \Carbon\Carbon::parse($cita->appointment_date)->format('H:i') : 'No especificada',
+                "motivo" => $cita->reason ?? 'No especificado',
+                "tipo_cita" => $cita->appointment_type ?? 'Consulta general',
+                "estado" => 'PENDIENTE DE CONFIRMACIÓN'
+            ]
         ], 201);
     }
 
@@ -183,7 +213,20 @@ class AppointmentController extends Controller
             ], 422);
         }
 
+        $oldStatus = $cita->status;
         $cita->update($validacion->validated());
+
+        // Enviar notificación si el estado cambió
+        if (isset($validacion->validated()['status']) && $validacion->validated()['status'] !== $oldStatus) {
+            $newStatus = $validacion->validated()['status'];
+
+            if ($newStatus === 'confirmed') {
+                $this->notificationService->enviarConfirmacionCita($cita);
+            } elseif ($newStatus === 'cancelled') {
+                $motivoCancelacion = 'Estado actualizado a cancelado por ' . ($user->role === 'doctor' ? 'el médico' : ($user->role === 'admin' ? 'el administrador' : 'el paciente'));
+                $this->notificationService->enviarCancelacionCita($cita, $motivoCancelacion);
+            }
+        }
 
         return response()->json([
             "success" => true,
@@ -208,28 +251,67 @@ class AppointmentController extends Controller
 
         $user = JWTAuth::user();
 
-        // Solo el paciente puede cancelar su cita o un admin
-        if ($user->role !== 'admin' && $cita->patient_id !== $user->id) {
+        // Verificar permisos: admin puede eliminar cualquier cita, pacientes solo las suyas, doctores solo las suyas
+        if ($user->role !== 'admin' && $cita->patient_id !== $user->id && !($user->role === 'doctor' && $cita->doctor_id === $user->id)) {
             return response()->json([
                 "success" => false,
-                "message" => "No tienes permisos para cancelar esta cita"
+                "message" => "No tienes permisos para eliminar esta cita"
             ], 403);
         }
 
-        // Verificar si la cita puede ser cancelada
-        if (!$cita->canBeCancelled()) {
+        // Para administradores: pueden eliminar cualquier cita completamente (sin importar estado)
+        if ($user->role === 'admin') {
+            $cita->delete();
             return response()->json([
-                "success" => false,
-                "message" => "Esta cita no puede ser cancelada"
-            ], 422);
+                "success" => true,
+                "message" => "Cita eliminada completamente del sistema por administrador"
+            ], 200);
         }
 
-        $cita->update(['status' => 'cancelled']);
+        // Para doctores: pueden eliminar cualquier cita suya completamente
+        if ($user->role === 'doctor' && $cita->doctor_id === $user->id) {
+            $cita->delete();
+            return response()->json([
+                "success" => true,
+                "message" => "Cita eliminada completamente del sistema"
+            ], 200);
+        }
 
-        return response()->json([
-            "success" => true,
-            "message" => "Cita cancelada correctamente"
-        ], 200);
+        // Para pacientes: solo pueden cancelar citas pendientes o confirmadas, no eliminar completamente
+        if ($cita->patient_id === $user->id) {
+            // Verificar si la cita puede ser cancelada
+            if (!$cita->canBeCancelled()) {
+                return response()->json([
+                    "success" => false,
+                    "message" => "Esta cita no puede ser cancelada"
+                ], 422);
+            }
+
+            $cita->update(['status' => 'cancelled']);
+
+            // Enviar notificación de cancelación de cita
+            $motivoCancelacion = 'Cancelada por el paciente';
+            $this->notificationService->enviarCancelacionCita($cita, $motivoCancelacion);
+
+            return response()->json([
+                "success" => true,
+                "message" => "Cita cancelada correctamente. El médico ha sido notificado por email.",
+                "data" => $cita->load(['doctor', 'specialty']),
+                "appointment_details" => [
+                    "especialidad" => $cita->specialty->name ?? 'No especificada',
+                    "medico" => ($cita->doctor->name ?? '') . ' ' . ($cita->doctor->surname ?? ''),
+                    "paciente" => ($cita->patient->name ?? '') . ' ' . ($cita->patient->surname ?? ''),
+                    "fecha" => $cita->appointment_date ? \Carbon\Carbon::parse($cita->appointment_date)->format('d/m/Y') : 'No especificada',
+                    "hora" => $cita->appointment_date ? \Carbon\Carbon::parse($cita->appointment_date)->format('H:i') : 'No especificada',
+                    "motivo" => $cita->reason ?? 'No especificado',
+                    "tipo_cita" => $cita->appointment_type ?? 'Consulta general',
+                    "estado" => 'CANCELADA',
+                    "motivo_cancelacion" => $motivoCancelacion
+                ]
+            ], 200);
+        }
+
+        // Este código ya no se ejecuta para pacientes porque ahora solo cancelan, no eliminan completamente
     }
 
     /**
@@ -320,10 +402,23 @@ class AppointmentController extends Controller
 
         $cita->update(['status' => 'confirmed']);
 
+        // Enviar notificación de confirmación de cita
+        $this->notificationService->enviarConfirmacionCita($cita);
+
         return response()->json([
             "success" => true,
-            "message" => "Cita aceptada correctamente",
-            "data" => $cita->load(['patient', 'specialty'])
+            "message" => "Cita confirmada correctamente. El paciente ha sido notificado por email.",
+            "data" => $cita->load(['patient', 'specialty']),
+            "appointment_details" => [
+                "especialidad" => $cita->specialty->name ?? 'No especificada',
+                "medico" => ($cita->doctor->name ?? '') . ' ' . ($cita->doctor->surname ?? ''),
+                "paciente" => ($cita->patient->name ?? '') . ' ' . ($cita->patient->surname ?? ''),
+                "fecha" => $cita->appointment_date ? \Carbon\Carbon::parse($cita->appointment_date)->format('d/m/Y') : 'No especificada',
+                "hora" => $cita->appointment_date ? \Carbon\Carbon::parse($cita->appointment_date)->format('H:i') : 'No especificada',
+                "motivo" => $cita->reason ?? 'No especificado',
+                "tipo_cita" => $cita->appointment_type ?? 'Consulta general',
+                "estado" => 'CONFIRMADA'
+            ]
         ], 200);
     }
 
@@ -374,10 +469,25 @@ class AppointmentController extends Controller
             'observations' => $request->observations
         ]);
 
+        // Enviar notificación de cancelación de cita
+        $motivoCancelacion = 'Cita rechazada por el médico: ' . $request->observations;
+        $this->notificationService->enviarCancelacionCita($cita, $motivoCancelacion);
+
         return response()->json([
             "success" => true,
-            "message" => "Cita rechazada correctamente",
-            "data" => $cita->load(['patient', 'specialty'])
+            "message" => "Cita rechazada correctamente. El paciente ha sido notificado por email.",
+            "data" => $cita->load(['patient', 'specialty']),
+            "appointment_details" => [
+                "especialidad" => $cita->specialty->name ?? 'No especificada',
+                "medico" => ($cita->doctor->name ?? '') . ' ' . ($cita->doctor->surname ?? ''),
+                "paciente" => ($cita->patient->name ?? '') . ' ' . ($cita->patient->surname ?? ''),
+                "fecha" => $cita->appointment_date ? \Carbon\Carbon::parse($cita->appointment_date)->format('d/m/Y') : 'No especificada',
+                "hora" => $cita->appointment_date ? \Carbon\Carbon::parse($cita->appointment_date)->format('H:i') : 'No especificada',
+                "motivo" => $cita->reason ?? 'No especificado',
+                "tipo_cita" => $cita->appointment_type ?? 'Consulta general',
+                "estado" => 'CANCELADA',
+                "motivo_cancelacion" => 'Cita rechazada por el médico: ' . ($cita->observations ?? 'No especificado')
+            ]
         ], 200);
     }
 
@@ -622,4 +732,57 @@ class AppointmentController extends Controller
             "data" => $availableDoctors->values()
         ], 200);
     }
+
+    /**
+     * Verificar citas que ya no son válidas por cambios de horario
+     */
+    public function checkInvalidAppointments()
+    {
+        $user = JWTAuth::user();
+
+        if ($user->role !== 'admin' && $user->role !== 'doctor') {
+            return response()->json([
+                "success" => false,
+                "message" => "No tienes permisos para esta función"
+            ], 403);
+        }
+
+        $query = Appointment::where('appointment_date', '>', now())
+            ->whereIn('status', ['pending', 'confirmed'])
+            ->with(['patient', 'doctor', 'specialty']);
+
+        // Si es doctor, solo sus citas
+        if ($user->role === 'doctor') {
+            $query->where('doctor_id', $user->id);
+        }
+
+        $appointments = $query->get();
+        $invalidAppointments = [];
+
+        foreach ($appointments as $appointment) {
+            $appointmentDate = \Carbon\Carbon::parse($appointment->appointment_date);
+            $dayOfWeek = strtolower($appointmentDate->format('l'));
+            $appointmentTime = $appointmentDate->format('H:i');
+
+            // Verificar si hay horario disponible para esta cita
+            $schedule = \App\Models\Schedule::where('doctor_id', $appointment->doctor_id)
+                ->where('day_of_week', $dayOfWeek)
+                ->where('is_available', true)
+                ->where('start_time', '<=', $appointmentTime)
+                ->where('end_time', '>', $appointmentTime)
+                ->first();
+
+            if (!$schedule) {
+                $invalidAppointments[] = $appointment;
+            }
+        }
+
+        return response()->json([
+            "success" => true,
+            "data" => $invalidAppointments,
+            "total_invalid" => count($invalidAppointments)
+        ], 200);
+    }
+
+
 }

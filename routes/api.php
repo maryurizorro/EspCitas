@@ -10,6 +10,7 @@ use App\Models\Specialty;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
+
 // Autenticación pública
 Route::post("login", [AuthController::class, "login"]);
 Route::post("registro", [AuthController::class, "register"]);
