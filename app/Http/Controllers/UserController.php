@@ -446,6 +446,7 @@ class UserController extends Controller
         $doctors = User::where('role', 'doctor')
             ->where('specialty_id', $specialtyId)
             ->with('specialty')
+            ->with('schedules') // Incluir horarios
             ->orderBy('name')
             ->get();
 

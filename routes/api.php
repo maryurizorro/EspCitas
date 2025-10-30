@@ -23,14 +23,16 @@ Route::get("especialidadById/{id}", [SpecialtyController::class, "show"]);
 Route::get("medicos", [UserController::class, "doctors"]);
 Route::get("medicosPorEspecialidad/{specialtyId}", [UserController::class, "doctorsBySpecialty"]);
 
+// Refresh token (no requiere autenticación)
+Route::post("refresh", [AuthController::class, "refresh"]);
+
 
 Route::middleware("auth:api")->group(function(){
-    
+
     // ========================================================================
     // AUTENTICACIÓN
     // ========================================================================
     Route::post("logout", [AuthController::class, "logout"]);
-    Route::post("refresh", [AuthController::class, "refresh"]);
     Route::get("usuarioActual", [AuthController::class, "me"]);
 
     // ========================================================================

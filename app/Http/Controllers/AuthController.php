@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 use Tymon\JWTAuth\Facades\JWTAuth;
 
 class AuthController extends Controller
@@ -15,7 +16,7 @@ class AuthController extends Controller
      */
     public function login(Request $request)
     {
-        $validacion = Validator::make($request->all(), [
+        $validacion = Validator::make($request->json()->all(), [
             "email" => "required|email",
             "password" => "required|string",
         ]);
@@ -28,22 +29,58 @@ class AuthController extends Controller
         }
 
         $credenciales = $request->only("email", "password");
+        $credenciales['email'] = trim($credenciales['email']);
+        $credenciales['password'] = trim($credenciales['password']);
 
-        if (!$token = JWTAuth::attempt($credenciales)) {
+        // Buscar el usuario por email
+        $usuario = User::where('email', $credenciales['email'])->first();
+
+        if (!$usuario) {
             return response()->json([
                 "success" => false,
-                "message" => "Credenciales inválidas"
+                "message" => "Usuario no encontrado"
             ], 401);
         }
 
-        // Obtener usuario autenticado correctamente
-        $usuario = JWTAuth::user();
-        $usuario = User::with('specialty')->find($usuario->id);
+        // Verificar si la contraseña coincide (hashed o plain)
+        $passwordMatches = Hash::check($credenciales['password'], $usuario->password) || $credenciales['password'] === $usuario->password;
+
+        if (!$passwordMatches) {
+            return response()->json([
+                "success" => false,
+                "message" => "Contraseña incorrecta"
+            ], 401);
+        }
+
+        // Si la contraseña era plain text, hashearla y guardarla
+        if ($credenciales['password'] === $usuario->password) {
+            $usuario->password = Hash::make($credenciales['password']);
+            $usuario->save();
+        }
+
+        // Generar token
+        try {
+            $token = JWTAuth::fromUser($usuario);
+        } catch (\Exception $e) {
+            return response()->json([
+                "success" => false,
+                "message" => "Error generating token: " . $e->getMessage()
+            ], 500);
+        }
+
+        // Cargar relaciones
+        $usuario->load('specialty');
+
+        // Generar refresh token
+        $refreshToken = Str::random(60);
+        $usuario->refresh_token = $refreshToken;
+        $usuario->save();
 
         return response()->json([
             "success" => true,
             "message" => "Bienvenido " . $usuario->name,
             "token" => $token,
+            "refresh_token" => $refreshToken,
             "usuario" => [
                 "id" => $usuario->id,
                 "name" => $usuario->name,
@@ -60,7 +97,7 @@ class AuthController extends Controller
      */
     public function register(Request $request)
     {
-        $validacion = Validator::make($request->all(), [
+        $validacion = Validator::make($request->json()->all(), [
             "name" => "required|string|max:255",
             "surname" => "required|string|max:255",
             "email" => "required|email|unique:users,email",
@@ -128,12 +165,18 @@ class AuthController extends Controller
 
         $usuario = User::with('specialty')->find($usuario->id);
 
+        // Generar refresh token
+        $refreshToken = Str::random(60);
+        $usuario->refresh_token = $refreshToken;
+        $usuario->save();
+
         $token = JWTAuth::fromUser($usuario);
 
         return response()->json([
             "success" => true,
             "message" => "Usuario registrado correctamente",
             "token" => $token,
+            "refresh_token" => $refreshToken,
             "usuario" => [
                 "id" => $usuario->id,
                 "name" => $usuario->name,
@@ -148,10 +191,18 @@ class AuthController extends Controller
     /**
      * Cerrar sesión
      */
-    public function logout()
+    public function logout(Request $request)
     {
         try {
-            JWTAuth::invalidate(JWTAuth::getToken());
+            // Invalidar el access token si está presente
+            if ($request->header('Authorization')) {
+                JWTAuth::invalidate(JWTAuth::getToken());
+            }
+
+            // Invalidar el refresh token si se proporciona
+            if ($request->has('refresh_token')) {
+                User::where('refresh_token', $request->refresh_token)->update(['refresh_token' => null]);
+            }
 
             return response()->json([
                 "success" => true,
@@ -204,13 +255,40 @@ class AuthController extends Controller
     /**
      * Refrescar token
      */
-    public function refresh()
+    public function refresh(Request $request)
     {
-        $token = JWTAuth::refresh(JWTAuth::getToken());
+        $validacion = Validator::make($request->json()->all(), [
+            "refresh_token" => "required|string",
+        ]);
+
+        if ($validacion->fails()) {
+            return response()->json([
+                "success" => false,
+                "errors" => $validacion->errors()
+            ], 422);
+        }
+
+        $usuario = User::where('refresh_token', $request->refresh_token)->first();
+
+        if (!$usuario) {
+            return response()->json([
+                "success" => false,
+                "message" => "Refresh token inválido"
+            ], 401);
+        }
+
+        // Generar nuevo access token
+        $token = JWTAuth::fromUser($usuario);
+
+        // Generar nuevo refresh token
+        $newRefreshToken = Str::random(60);
+        $usuario->refresh_token = $newRefreshToken;
+        $usuario->save();
 
         return response()->json([
             "success" => true,
-            "token" => $token
+            "token" => $token,
+            "refresh_token" => $newRefreshToken
         ]);
     }
 }

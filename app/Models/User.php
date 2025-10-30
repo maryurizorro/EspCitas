@@ -25,6 +25,7 @@ class User extends Authenticatable implements JWTSubject
         'password',
         'role',
         'specialty_id',
+        'refresh_token',
     ];
     
     public function getJWTIdentifier()
@@ -46,6 +47,7 @@ class User extends Authenticatable implements JWTSubject
     protected $hidden = [
         'password',
         'remember_token',
+        'refresh_token',
     ];
 
     /**

@@ -123,6 +123,16 @@ class AppointmentController extends Controller
         // Enviar notificación de cita programada solo si la cita se creó exitosamente
         $this->notificationService->enviarNotificacionCitaProgramada($cita);
 
+        // Notificar al médico sobre la nueva cita pendiente
+        $doctor = $cita->doctor;
+        if ($doctor) {
+            $pendingCount = Appointment::where('doctor_id', $doctor->id)
+                ->where('status', 'pending')
+                ->count();
+
+            $this->notificationService->notificarDoctorCitasPendientes($doctor, $pendingCount);
+        }
+
         return response()->json([
             "success" => true,
             "message" => "Cita reservada correctamente. Recibirás una notificación por email cuando sea confirmada o cancelada.",
@@ -338,15 +348,19 @@ class AppointmentController extends Controller
     public function doctorAppointments()
     {
         $user = JWTAuth::user();
-        
+
         $citas = Appointment::where('doctor_id', $user->id)
             ->with(['patient', 'specialty'])
             ->orderBy('appointment_date', 'desc')
             ->get();
 
+        // Contar citas pendientes
+        $pendingCount = $citas->where('status', 'pending')->count();
+
         return response()->json([
             "success" => true,
-            "data" => $citas
+            "data" => $citas,
+            "pending_count" => $pendingCount
         ], 200);
     }
 
